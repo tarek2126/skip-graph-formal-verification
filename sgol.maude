@@ -1,0 +1,145 @@
+***(
+  sgol.maude -- A small executable model of query routing on SGOL
+  (Skip Graph based on Order-Preserving Linear Hashing), in Maude.
+
+  Model
+  -----
+  * N nodes with consecutive labels 0 .. N-1.
+  * At level i, node a has a link to a + 2^i and to a - 2^i when they exist
+    (i = 0 .. L-1, where 2^L >= N).
+  * Each node knows ONLY its own label and its own routing table.
+  * A query travels as a message query(Start, At, Target, Hops).
+  * Routing rule (baseline greedy routing): the node holding the query
+    forwards it along its farthest link that does not pass the target.
+    The node whose label equals the target delivers it.
+
+  This is the baseline SGOL routing, not the direction-vector / detour
+  routing of ESGOL. It is a first step toward modelling that algorithm.
+)
+
+fmod SGOL-TABLE is
+  protecting NAT .
+
+  sorts Dir Link Table .
+  subsort Link < Table .
+  ops up down : -> Dir [ctor] .
+  op lk : Nat Dir Nat -> Link [ctor] .              --- lk(level, direction, target label)
+  op empty : -> Table [ctor] .
+  op _;_ : Table Table -> Table [ctor assoc comm id: empty] .
+
+  vars A B C N I K Tg : Nat .
+  var D : Dir .
+  var T : Table .
+
+  --- smallest L with 2^L >= N  (number of levels)
+  op levels : Nat -> Nat .
+  op levelsFrom : Nat Nat -> Nat .
+  eq levels(N) = levelsFrom(N, 0) .
+  eq levelsFrom(N, K) = if (2 ^ K) >= N then K else levelsFrom(N, s K) fi .
+
+  --- routing table of node A in an SGOL with N nodes
+  op table : Nat Nat -> Table .
+  op tableFrom : Nat Nat Nat Nat -> Table .
+  eq table(A, N) = tableFrom(A, N, 0, levels(N)) .
+  eq tableFrom(A, N, I, K) =
+       if I >= K then empty
+       else upLink(A, N, I) ; downLink(A, I) ; tableFrom(A, N, s I, K) fi .
+
+  op upLink : Nat Nat Nat -> Table .
+  eq upLink(A, N, I) = if A + (2 ^ I) < N then lk(I, up, A + (2 ^ I)) else empty fi .
+  op downLink : Nat Nat -> Table .
+  eq downLink(A, I) = if A >= (2 ^ I) then lk(I, down, sd(A, 2 ^ I)) else empty fi .
+
+  --- next hop computed from the node's OWN table only
+  --- up: the largest linked label that is <= Target
+  op bestUp : Nat Table Nat -> Nat .
+  eq bestUp(Tg, lk(I, up, B) ; T, C) = bestUp(Tg, T, if B <= Tg and B > C then B else C fi) .
+  eq bestUp(Tg, lk(I, down, B) ; T, C) = bestUp(Tg, T, C) .
+  eq bestUp(Tg, empty, C) = C .
+
+  --- down: the smallest linked label that is >= Target
+  op bestDown : Nat Table Nat -> Nat .
+  eq bestDown(Tg, lk(I, down, B) ; T, C) = bestDown(Tg, T, if B >= Tg and B < C then B else C fi) .
+  eq bestDown(Tg, lk(I, up, B) ; T, C) = bestDown(Tg, T, C) .
+  eq bestDown(Tg, empty, C) = C .
+endfm
+
+fmod SGOL-CONFIG is
+  protecting SGOL-TABLE .
+
+  sorts Obj Config .
+  subsort Obj < Config .
+  op none : -> Config [ctor] .
+  op __ : Config Config -> Config [ctor assoc comm id: none] .
+
+  op node : Nat Table -> Obj [ctor] .               --- node(label, routing table)
+  op query : Nat Nat Nat Nat -> Obj [ctor] .        --- query(start, at, target, hops)
+  op done : Nat Nat Nat Nat -> Obj [ctor] .         --- done(start, deliveredAt, target, hops)
+
+  vars A N S Tg : Nat .
+
+  --- the network: N nodes, each with its own table
+  op net : Nat -> Config .
+  op netFrom : Nat Nat -> Config .
+  eq net(N) = netFrom(0, N) .
+  eq netFrom(A, N) = if A >= N then none else node(A, table(A, N)) netFrom(s A, N) fi .
+
+  --- time-to-live: a query is forwarded at most ttl times
+  --- (keeps the state space finite even for a faulty routing rule)
+  op ttl : -> Nat .
+  eq ttl = 32 .
+
+  --- one query from S to Tg in an N-node SGOL
+  op init : Nat Nat Nat -> Config .
+  eq init(N, S, Tg) = net(N) query(S, S, Tg, 0) .
+endfm
+
+mod SGOL-ROUTING is
+  protecting SGOL-CONFIG .
+
+  vars A B S Tg H : Nat .
+  var T : Table .
+
+  --- every rule uses only the state of ONE node (A) and the message it holds
+  crl [forward-up] :
+      node(A, T) query(S, A, Tg, H) => node(A, T) query(S, B, Tg, s H)
+      if A < Tg /\ H < ttl /\ B := bestUp(Tg, T, A) /\ B =/= A .
+
+  crl [forward-down] :
+      node(A, T) query(S, A, Tg, H) => node(A, T) query(S, B, Tg, s H)
+      if Tg < A /\ H < ttl /\ B := bestDown(Tg, T, A) /\ B =/= A .
+
+  rl [deliver] :
+      node(A, T) query(S, A, A, H) => node(A, T) done(S, A, A, H) .
+endm
+
+***( ---------------- LTL properties ---------------- )
+
+load model-checker.maude
+
+mod SGOL-PREDS is
+  protecting SGOL-CONFIG .
+  including SATISFACTION .
+  subsort Config < State .
+
+  vars S A Tg H : Nat .
+  var C : Config .
+
+  --- the query from S to Tg has been delivered (at its target)
+  op delivered : Nat Nat -> Prop [ctor] .
+  eq (C done(S, Tg, Tg, H)) |= delivered(S, Tg) = true .
+  eq C |= delivered(S, Tg) = false [owise] .
+
+  --- the query is never on the wrong side of its target (no overshoot)
+  op noOvershoot : Nat Nat -> Prop [ctor] .
+  eq (C query(S, A, Tg, H)) |= noOvershoot(S, Tg) =
+       not ((S < Tg and A > Tg) or (S > Tg and A < Tg)) .
+  eq C |= noOvershoot(S, Tg) = true [owise] .
+endm
+
+mod SGOL-CHECK is
+  protecting SGOL-ROUTING .
+  protecting SGOL-PREDS .
+  including MODEL-CHECKER .
+  including LTL-SIMPLIFIER .
+endm

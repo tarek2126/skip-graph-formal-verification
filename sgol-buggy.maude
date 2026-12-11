@@ -1,0 +1,44 @@
+***(
+  sgol-buggy.maude -- a deliberately WRONG routing rule, to show that the
+  model checker finds the error and returns a counterexample.
+
+  Bug: a node forwards along its farthest link in the target's direction,
+  even when that link passes the target (it forgets the "no overshoot" check).
+)
+
+load sgol.maude
+
+mod SGOL-BUGGY-ROUTING is
+  protecting SGOL-CONFIG .
+
+  vars A B C I S Tg H : Nat .
+  var T : Table .
+
+  op farthestUp : Table Nat -> Nat .
+  eq farthestUp(lk(I, up, B) ; T, C) = farthestUp(T, if B > C then B else C fi) .
+  eq farthestUp(lk(I, down, B) ; T, C) = farthestUp(T, C) .
+  eq farthestUp(empty, C) = C .
+
+  op farthestDown : Table Nat -> Nat .
+  eq farthestDown(lk(I, down, B) ; T, C) = farthestDown(T, if B < C then B else C fi) .
+  eq farthestDown(lk(I, up, B) ; T, C) = farthestDown(T, C) .
+  eq farthestDown(empty, C) = C .
+
+  crl [buggy-up] :
+      node(A, T) query(S, A, Tg, H) => node(A, T) query(S, B, Tg, s H)
+      if A < Tg /\ H < ttl /\ B := farthestUp(T, A) /\ B =/= A .
+
+  crl [buggy-down] :
+      node(A, T) query(S, A, Tg, H) => node(A, T) query(S, B, Tg, s H)
+      if Tg < A /\ H < ttl /\ B := farthestDown(T, A) /\ B =/= A .
+
+  rl [deliver] :
+      node(A, T) query(S, A, A, H) => node(A, T) done(S, A, A, H) .
+endm
+
+mod SGOL-BUGGY-CHECK is
+  protecting SGOL-BUGGY-ROUTING .
+  protecting SGOL-PREDS .
+  including MODEL-CHECKER .
+  including LTL-SIMPLIFIER .
+endm

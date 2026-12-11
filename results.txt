@@ -1,0 +1,26 @@
+SGOL routing: exhaustive check of every start/target pair
+  N  L  pairs  delivered  max hops  <= L  LTL ok
+  2  1      4          4         1  True       4
+  3  2      9          9         1  True       9
+  4  2     16         16         2  True      16
+  5  3     25         25         2  True      25
+  6  3     36         36         2  True      36
+  7  3     49         49         2  True      49
+  8  3     64         64         3  True      64
+  9  4     81         81         3  True      81
+ 10  4    100        100         3  True     100
+ 11  4    121        121         3  True     121
+ 12  4    144        144         3  True     144
+ 13  4    169        169         3  True     169
+ 14  4    196        196         3  True     196
+ 15  4    225        225         3  True     225
+ 16  4    256        256         4  True     256
+
+Concurrent queries in an 8-node SGOL: 0->7, 7->0, 3->5, 6->1
+  terminal states: 1; all four queries delivered in every interleaving: True
+
+Faulty routing rule (sgol-buggy.maude), query 0 -> 5 in an 8-node SGOL
+  model checker returned a counterexample; the query visits nodes:
+  0 -> 4 -> 6 -> 2 -> 6 -> 2 -> 6 -> 2 -> 6 -> 2 -> ...
+
+ALL CHECKS PASSED
